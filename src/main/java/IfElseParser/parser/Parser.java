@@ -76,7 +76,7 @@ public class Parser {
     private boolean match(String expected) {
         skipWhitespace();
 
-        if (text.startsWith(expected, position)) {
+        if (matchesRequired(expected)) {
             for (int i = 0; i < expected.length(); i++) {
                 advance();
             }
@@ -86,20 +86,24 @@ public class Parser {
         return false;
     }
 
-    private void expect(String expected) {
-        int savedPosition = position;
-        int savedLine = line;
-        int savedColumn = column;
 
-        if (!match(expected)) {
-            position = savedPosition;
-            line = savedLine;
-            column = savedColumn;
-
-            throw syntaxError("Expected: " + expected);
+    private boolean matchesRequired(String expected) {
+        if (!text.startsWith(expected, position)) {
+            return false;
         }
-    }
 
+        if (!expected.equals("if") && !expected.equals("else")) {
+            return true;
+        }
+
+        int end = position + expected.length();
+
+        return (
+                position == 0 || !isLetter(text.charAt(position - 1)) &&
+                        !isDigit(text.charAt(position - 1))) && (end == text.length()
+                        || !isLetter(text.charAt(end)) &&
+                        !isDigit(text.charAt(end)));
+    }
 
     private void condition() {
         andExpr();
@@ -301,23 +305,32 @@ public class Parser {
 
 
 
+
     private void ifElse() {
-        expectKeyword("if");
-        expect("(");
+        expectOrInsert("if", "(", ")", "{", "else");
+
+        expectOrInsert("(", ")", "{", "else");
+
         conditionWithRecovery();
+
         expectOrInsert(")", "{");
-        expect("{");
+
+        expectOrInsert("{", "=", ";", "}", "else");
 
         assignmentWithRecovery(true);
 
         expectOrInsert("}", "else");
-        expectKeyword("else");
-        expect("{");
+
+        expectOrInsert("else", "{", "}");
+
+        expectOrInsert("{", "=", ";", "}");
 
         assignmentWithRecovery(false);
 
         expectOrInsert("}");
     }
+
+
 
     public List<ParseError> analyze() {
         position = 0;
@@ -343,8 +356,6 @@ public class Parser {
         return new IllegalArgumentException(message);
     }
 
-
-
     private void expectOrInsert(String expected, String... nextTokens) {
         int errorLine = line;
         int errorColumn = column;
@@ -353,56 +364,92 @@ public class Parser {
             return;
         }
 
-        if (!hasMore() && (expected.equals(";") || expected.equals("}"))) {
-            neutralize("Expected: " + expected, errorLine, errorColumn, expected);
+        int startPosition = position;
+        int startLine = line;
+        int startColumn = column;
+
+
+        recoverTo(nextTokens, expected);
+
+        boolean keyword = expected.equals("if")
+                || expected.equals("else");
+
+        if (keyword && !matchesRequired(expected)) {
+            if (hasMore()) {
+                neutralize(
+                        "Expected: " + expected,
+                        startLine, startColumn, expected
+                );
+                return;
+            }
+
+            position = startPosition;
+            line = startLine;
+            column = startColumn;
+
+            throw syntaxError("Expected: " + expected);
+        }
+
+
+        char first = startPosition < text.length()
+                ? text.charAt(startPosition)
+                : '\0';
+
+        boolean canStartExpression =
+                expected.equals("(")
+                        && (isLetter(first) || isDigit(first) || first == '-');
+
+        boolean canStartAssignment =
+                expected.equals("{") && isLetter(first);
+
+        if (position > startPosition
+                && hasMore()
+                && !text.startsWith(expected, position)
+                && (canStartExpression || canStartAssignment)) {
+
+            position = startPosition;
+            line = startLine;
+            column = startColumn;
+
+            neutralize(
+                    "Expected: " + expected,
+                    errorLine, errorColumn, expected
+            );
+
             return;
         }
 
-        for (String next : nextTokens) {
-            boolean found = next.equals("else")
-                    ? isElseBranchStart()
-                    : text.startsWith(next, position);
 
-            if (found) {
-                neutralize("Expected: " + expected, errorLine, errorColumn, expected);
-                return;
-            }
-        }
+        if (position > startPosition) {
+            String skipped = text.substring(startPosition, position).stripTrailing();
 
-        if (hasMore()) {
+            String message = skipped.length() == 1
+                    ? "Unexpected character: " + skipped
+                    : "Unexpected characters: " + skipped;
+
             errors.add(new ParseError(
-                    "Unexpected character: " + current(), line, column
+                    message, startLine, startColumn
             ));
 
-            String[] boundaries = new String[nextTokens.length + 1];
-            boundaries[0] = expected;
-            System.arraycopy(nextTokens, 0, boundaries, 1, nextTokens.length);
+            errorLine = line;
+            errorColumn = column;
+        }
 
-            recoverTo(boundaries);
+        if (match(expected)) {
+            return;
+        }
 
-            if (match(expected)) {
-                return;
-            }
-
-            for (String next : nextTokens) {
-                boolean found = next.equals("else")
-                        ? isElseBranchStart()
-                        : text.startsWith(next, position);
-
-                if (found) {
-                    neutralize("Expected: " + expected, line, column, expected);
-                    return;
-                }
-            }
-
-            if (!hasMore() && (expected.equals(";") || expected.equals("}"))) {
-                neutralize("Expected: " + expected, line, column, expected);
-                return;
-            }
+        if (hasMore() || expected.equals(";") || expected.equals("}")) {
+            neutralize(
+                    "Expected: " + expected,
+                    errorLine, errorColumn, expected
+            );
+            return;
         }
 
         throw syntaxError("Expected: " + expected);
     }
+
 
 
 
@@ -418,23 +465,6 @@ public class Parser {
                         !isDigit(text.charAt(position - 1))) && (end == text.length() ||
                         !isLetter(text.charAt(end)) && !isDigit(text.charAt(end)));
     }
-
-    private void expectKeyword(String keyword) {
-        skipWhitespace();
-
-        int end = position + keyword.length();
-
-        if (!text.startsWith(keyword, position) ||
-                (end < text.length() &&
-                        (isLetter(text.charAt(end)) || isDigit(text.charAt(end))))) {
-            throw syntaxError("Expected: " + keyword);
-        }
-
-        for (int i = 0; i < keyword.length(); i++) {
-            advance();
-        }
-    }
-
 
     private void expectEqualsWithRecovery() {
         int errorLine = line;
@@ -492,12 +522,19 @@ public class Parser {
     }
 
 
-
     private void recoverTo(String... boundaries) {
+        recoverTo(boundaries, null);
+    }
+
+    private void recoverTo(String[] boundaries, String expected) {
         while (hasMore()) {
             skipWhitespace();
 
             if (!hasMore()) {
+                return;
+            }
+
+            if (expected != null && matchesRequired(expected)) {
                 return;
             }
 
@@ -514,6 +551,5 @@ public class Parser {
             advance();
         }
     }
-
 
 }

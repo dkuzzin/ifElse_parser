@@ -656,7 +656,7 @@ class ParserTest {
                 error.message()
         );
 
-        assertEquals(source.indexOf(symbol) + 1, error.column());
+        assertEquals(source.lastIndexOf(symbol) + 1, error.column());
         assertEquals("", error.q());
     }
 
