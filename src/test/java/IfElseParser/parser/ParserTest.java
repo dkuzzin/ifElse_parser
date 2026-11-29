@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -28,11 +29,12 @@ class ParserTest {
                 Arguments.of("Все логические операции", "if (x >= 10 && y != 0 || z < 5) { result = x; } else { result = 0; }"),
                 Arguments.of("Равенство, неравенство, отрицательные числа", "if (a == b || c <= -3) { x = a; } else { y = b; }"),
                 Arguments.of("Идентификатор с цифрами", "if (x123 > 42) { result2 = x123; } else { result2 = 0; }"),
-                Arguments.of("else как имя переменной", "if (a > b) { x = else; } else { y = 20; }"),
                 Arguments.of("Скобки без пробелов", "if(a>b){x=1;}else{y=2;}"),
                 Arguments.of("Пробелы, табуляция и переносы", "\n  if\t( a >= -10 )\n {\n  x = 0;\n }\n else {\n  y = -25;\n } \n"),
                 Arguments.of("Идентификатор длиной 10000", "if (" + "a".repeat(10000)
-                        + " > 0) { x = 1; } else { y = 2; }")
+                        + " > 0) { x = 1; } else { y = 2; }"),
+                Arguments.of("Идентификаторы с ключевыми словами",
+                        "if(if123>elseValue){if123=1;}else{elseValue=2;}")
         );
     }
 
@@ -166,12 +168,12 @@ class ParserTest {
     @Test
     void detectsExtraCharactersAndContinuesParsing() {
         String source = """
-            if (a+ >= b){
-                max = a;+
-            }else{
-                max = b;+
-            }
-            """;
+                if (a+ >= b){
+                    max = a;+
+                }else{
+                    max = b;+
+                }
+                """;
 
         List<ParseError> errors = new Parser(source).analyze();
 
@@ -190,12 +192,12 @@ class ParserTest {
     @Test
     void detectsExtraLettersAndSymbols() {
         String source = """
-            if (a+ >= b){
-                max = a;f
-            }else{
-                max = b;+
-            }
-            """;
+                if (a+ >= b){
+                    max = a;f
+                }else{
+                    max = b;+
+                }
+                """;
 
         List<ParseError> errors = new Parser(source).analyze();
 
@@ -495,7 +497,24 @@ class ParserTest {
                         "if(a>b){x=1;}else{y=2;}if(c>d){x=1;}else{y=2;}"),
 
                 Arguments.of("Комментарий",
-                        "if(a>b){/*comment*/x=1;}else{y=2;}")
+                        "if(a>b){/*comment*/x=1;}else{y=2;}"),
+                Arguments.of("else как значение",
+                        "if(a>b){x=else;}else{y=2;}"),
+
+                Arguments.of("if как значение",
+                        "if(a>b){x=if;}else{y=2;}"),
+
+                Arguments.of("if как имя переменной",
+                        "if(a>b){if=1;}else{y=2;}"),
+
+                Arguments.of("else как имя переменной",
+                        "if(a>b){else=1;}else{y=2;}"),
+
+                Arguments.of("if в условии",
+                        "if(if>b){x=1;}else{y=2;}"),
+
+                Arguments.of("else в условии",
+                        "if(a>else){x=1;}else{y=2;}")
         );
     }
 
@@ -755,4 +774,140 @@ class ParserTest {
         assertTrue(parser.analyze().isEmpty());
     }
 
+
+    @Test
+    void acceptsIdentifiersWithKeywordPrefix() {
+        String source = "if(if123 > elseValue){x=1;}else{y=2;}";
+
+        assertTrue(new Parser(source).analyze().isEmpty());
+    }
+
+    @Test
+    void rejectsReservedKeywordAndContinues() {
+        String source = "if(a>b){x=else;}else{y=2;+}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(2, errors.size());
+        assertEquals("Reserved keyword: else", errors.get(0).message());
+        assertEquals(source.indexOf("else") + 1, errors.get(0).column());
+        assertEquals("Unexpected character: +", errors.get(1).message());
+    }
+
+    @Test
+    void recoversMissingFirstBranch() {
+        String source = "if(a <= else{max=;}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(
+                List.of(
+                        "Expected: value",
+                        "Expected: )",
+                        "Expected: first branch",
+                        "Expected: value"
+                ),
+                errors.stream().map(ParseError::message).toList()
+        );
+
+        assertEquals("0", errors.get(0).q());
+        assertEquals(")", errors.get(1).q());
+        assertEquals("{x=0;}", errors.get(2).q());
+    }
+
+    @Test
+    void skipsLongUnexpectedSequence() {
+        String source = "if alabama(a>b){x=1;abc}else xyz{y=2;}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(
+                List.of(
+                        "Unexpected characters: alabama",
+                        "Unexpected characters: abc",
+                        "Unexpected characters: xyz"
+                ),
+                errors.stream().map(ParseError::message).toList()
+        );
+    }
+
+    @Test
+    void skipsUnexpectedTextBeforeComparisonOperator() {
+        String source = "if(a abc def <= b){x=1;}else{y=2;}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(1, errors.size());
+        assertEquals("Unexpected characters: abc def",
+                errors.getFirst().message());
+        assertEquals("", errors.getFirst().q());
+    }
+
+    @Test
+    void insertsMissingComparisonOperator() {
+        String source = "if(a b){x=1;}else{y=2;}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(1, errors.size());
+        assertEquals("Expected: comparison operator",
+                errors.getFirst().message());
+        assertEquals("==", errors.getFirst().q());
+    }
+
+    @Test
+    void skipsUnexpectedCharacterBeforeEquals() {
+        String source = "if(a>b){x@=1;}else{y=2;}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(1, errors.size());
+        assertEquals("Unexpected character: @", errors.getFirst().message());
+        assertEquals(source.indexOf('@') + 1, errors.getFirst().column());
+        assertEquals("", errors.getFirst().q());
+    }
+
+    @Test
+    void skipsUnexpectedSequenceBeforeEquals() {
+        String source = "if(a>b){x abc def =1;}else{y=2;}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(1, errors.size());
+        assertEquals("Unexpected characters: abc def",
+                errors.getFirst().message());
+        assertEquals("", errors.getFirst().q());
+    }
+
+    @Test
+    void recoversEqualsInBothBranches() {
+        String source = "if(a>b){x 1;}else{y 2;}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(2, errors.size());
+        assertEquals("Expected: =", errors.get(0).message());
+        assertEquals("Expected: =", errors.get(1).message());
+        assertEquals("=", errors.get(0).q());
+        assertEquals("=", errors.get(1).q());
+    }
+
+    @Test
+    void recoversInvalidOperandsAndMissingSemicolon() {
+        String source = "if(@a<=+b){x=+}else{y=2;}";
+
+        List<ParseError> errors = new Parser(source).analyze();
+
+        assertEquals(
+                List.of(
+                        "Expected identifier or number",
+                        "Expected identifier or number",
+                        "Expected identifier or number",
+                        "Expected: ;"
+                ),
+                errors.stream().map(ParseError::message).toList()
+        );
+
+        assertEquals(";", errors.get(3).q());
+    }
 }
