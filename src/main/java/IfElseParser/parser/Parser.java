@@ -10,99 +10,37 @@ public class Parser {
     private int column = 1;
     private final List<ParseError> errors = new ArrayList<>();
 
-    private enum RecoveryContext {
-        COMPARISON,
-        CONDITION,
-        FIRST_ASSIGNMENT,
-        SECOND_ASSIGNMENT
-    }
-
-    private String[] continuations(RecoveryContext context) {
-        return switch (context) {
-            case COMPARISON -> new String[]{"&&", "||", ")", "{", "else"};
-            case CONDITION -> new String[]{")", "{", "else"};
-            case FIRST_ASSIGNMENT -> new String[]{"}", "else"};
-            case SECOND_ASSIGNMENT -> new String[]{"}"};
-        };
-    }
-
     public Parser(String text) {
         this.text = text;
-        this.position = 0;
     }
 
-    private void neutralize(String message, int errorLine, int errorColumn, String q, String... boundaries) {
-        errors.add(new ParseError(message, errorLine, errorColumn, q));
+    private void ifElse() {
+        expectOrInsert("if", "(", ")", "{", "else");
 
-        if (q.isEmpty()) {
-            recoverTo(boundaries);
-        }
-    }
+        expectOrInsert("(", ")", "{", "else");
 
+        conditionWithRecovery();
 
-    private boolean hasMore() {
-        return position < text.length();
-    }
+        expectOrInsert(")", "{", "else");
 
-    private char current() {
-        return text.charAt(position);
-    }
-
-    private void advance() {
-        char c = current();
-        position++;
-
-        if (c == '\n') {
-            line++;
-            column = 1;
-        } else if (c != '\r') {
-            column++;
-        }
-    }
-
-    private void skipWhitespace() {
-        while (hasMore()) {
-            char c = current();
-
-            if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
-                break;
-            }
-
-            advance();
-        }
-    }
-
-
-    private boolean match(String expected) {
-        skipWhitespace();
-
-        if (matchesRequired(expected)) {
-            for (int i = 0; i < expected.length(); i++) {
-                advance();
-            }
-            return true;
+        if (isElseBranchStart()) {
+            neutralize(
+                    "Expected: first branch",
+                    line, column, "{x=0;}"
+            );
+        } else {
+            expectOrInsert("{", "=", ";", "}", "else");
+            assignmentWithRecovery(true);
+            expectOrInsert("}", "else");
         }
 
-        return false;
-    }
+        expectOrInsert("else", "{", "}");
 
+        expectOrInsert("{", "=", ";", "}");
 
-    private boolean matchesRequired(String expected) {
-        if (!text.startsWith(expected, position)) {
-            return false;
-        }
+        assignmentWithRecovery(false);
 
-        if (!expected.equals("if") && !expected.equals("else")) {
-            return true;
-        }
-
-        int end = position + expected.length();
-
-        return (
-                position == 0 || !isLetter(text.charAt(position - 1)) &&
-                        !isDigit(text.charAt(position - 1))) && (end == text.length()
-                || !isLetter(text.charAt(end)) &&
-                !isDigit(text.charAt(end)));
+        expectOrInsert("}");
     }
 
     private void condition() {
@@ -113,100 +51,13 @@ public class Parser {
         }
     }
 
-    private void compareOp() {
-        if (match(">=") || match("<=") ||
-                match("==") || match("!=") ||
-                match(">") || match("<")) {
-            return;
-        }
+    private void andExpr() {
+        comparisonWithRecovery();
 
-        throw syntaxError("Expected comparison operator");
-    }
-
-    private boolean isLetter(char c) {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-    }
-
-    private boolean isDigit(char c) {
-        return c >= '0' && c <= '9';
-    }
-
-    private void digit() {
-        if (!hasMore() || !isDigit(current())) {
-            throw syntaxError("Expected digit");
-        }
-
-        advance();
-    }
-
-    private void letter() {
-        if (!hasMore() || !isLetter(current())) {
-            throw syntaxError("Expected letter");
-        }
-
-        advance();
-    }
-
-    private void identifier() {
-        skipWhitespace();
-
-        if (matchesRequired("if")) {
-            throw syntaxError("Reserved keyword: if");
-        }
-
-        if (matchesRequired("else")) {
-            throw syntaxError("Reserved keyword: else");
-        }
-
-        letter();
-        idTail();
-    }
-
-    private void idTail() {
-        while (hasMore() && (isLetter(current()) || isDigit(current()))) {
-            advance();
+        while (match("&&")) {
+            comparisonWithRecovery();
         }
     }
-
-
-    private void number() {
-        skipWhitespace();
-        sign();
-        digit();
-        numTail();
-    }
-
-    private void sign() {
-        if (hasMore() && current() == '-') {
-            advance();
-        }
-    }
-
-    private void numTail() {
-        while (hasMore() && isDigit(current())) {
-            advance();
-        }
-    }
-
-
-    private void value() {
-        skipWhitespace();
-
-        if (!hasMore()) {
-            throw syntaxError("Expected value");
-        }
-
-        char c = current();
-
-        if (isLetter(c)) {
-            identifier();
-        } else if (isDigit(c) || c == '-') {
-            number();
-        } else {
-            throw syntaxError("Expected identifier or number");
-        }
-    }
-
 
     private void comparison() {
         try {
@@ -279,15 +130,15 @@ public class Parser {
         value();
     }
 
-
-    private void andExpr() {
-        comparisonWithRecovery();
-
-        while (match("&&")) {
-            comparisonWithRecovery();
+    private void compareOp() {
+        if (match(">=") || match("<=") ||
+                match("==") || match("!=") ||
+                match(">") || match("<")) {
+            return;
         }
-    }
 
+        throw new IllegalArgumentException("Expected comparison operator");
+    }
 
     private void assignment(boolean firstBranch) {
         try {
@@ -339,6 +190,116 @@ public class Parser {
 
     }
 
+    private void value() {
+        skipWhitespace();
+
+        if (!hasMore()) {
+            throw new IllegalArgumentException("Expected value");
+        }
+
+        char c = current();
+
+        if (isLetter(c)) {
+            identifier();
+        } else if (isDigit(c) || c == '-') {
+            number();
+        } else {
+            throw new IllegalArgumentException("Expected identifier or number");
+        }
+    }
+
+    private void identifier() {
+        skipWhitespace();
+
+        if (matchesRequired("if")) {
+            throw new IllegalArgumentException("Reserved keyword: if");
+        }
+
+        if (matchesRequired("else")) {
+            throw new IllegalArgumentException("Reserved keyword: else");
+        }
+
+        letter();
+        idTail();
+    }
+
+    private void idTail() {
+        while (hasMore() && (isLetter(current()) || isDigit(current()))) {
+            advance();
+        }
+    }
+
+
+    private void number() {
+        skipWhitespace();
+        sign();
+        digit();
+        numTail();
+    }
+
+    private void sign() {
+        if (hasMore() && current() == '-') {
+            advance();
+        }
+    }
+
+    private void numTail() {
+        while (hasMore() && isDigit(current())) {
+            advance();
+        }
+    }
+
+    private void digit() {
+        if (!hasMore() || !isDigit(current())) {
+            throw new IllegalArgumentException("Expected digit");
+        }
+
+        advance();
+    }
+
+    private void letter() {
+        if (!hasMore() || !isLetter(current())) {
+            throw new IllegalArgumentException("Expected letter");
+        }
+
+        advance();
+    }
+
+
+
+
+    private enum RecoveryContext {
+        COMPARISON,
+        CONDITION,
+        FIRST_ASSIGNMENT,
+        SECOND_ASSIGNMENT
+    }
+
+    private String[] continuations(RecoveryContext context) {
+        return switch (context) {
+            case COMPARISON -> new String[]{"&&", "||", ")", "{", "else"};
+            case CONDITION -> new String[]{")", "{", "else"};
+            case FIRST_ASSIGNMENT -> new String[]{"}", "else"};
+            case SECOND_ASSIGNMENT -> new String[]{"}"};
+        };
+    }
+
+    private void conditionWithRecovery() {
+        try {
+            condition();
+        } catch (IllegalArgumentException e) {
+            neutralize(e.getMessage(), line, column, "", continuations(RecoveryContext.CONDITION));
+        }
+    }
+
+    private void comparisonWithRecovery() {
+        try {
+            comparison();
+        } catch (IllegalArgumentException e) {
+            neutralize(e.getMessage(), line, column, "", continuations(RecoveryContext.COMPARISON));
+        }
+    }
+
     private void assignmentWithRecovery(boolean firstBranch) {
         skipWhitespace();
 
@@ -356,70 +317,6 @@ public class Parser {
 
             neutralize(e.getMessage(), line, column, "", continuations(context));
         }
-    }
-
-
-    private void conditionWithRecovery() {
-        try {
-            condition();
-        } catch (IllegalArgumentException e) {
-            neutralize(e.getMessage(), line, column, "", continuations(RecoveryContext.CONDITION));
-        }
-    }
-
-
-    private void ifElse() {
-        expectOrInsert("if", "(", ")", "{", "else");
-
-        expectOrInsert("(", ")", "{", "else");
-
-        conditionWithRecovery();
-
-        expectOrInsert(")", "{", "else");
-
-        if (isElseBranchStart()) {
-            neutralize(
-                    "Expected: first branch",
-                    line, column, "{x=0;}"
-            );
-        } else {
-            expectOrInsert("{", "=", ";", "}", "else");
-            assignmentWithRecovery(true);
-            expectOrInsert("}", "else");
-        }
-
-        expectOrInsert("else", "{", "}");
-
-        expectOrInsert("{", "=", ";", "}");
-
-        assignmentWithRecovery(false);
-
-        expectOrInsert("}");
-    }
-
-
-    public List<ParseError> analyze() {
-        position = 0;
-        line = 1;
-        column = 1;
-        errors.clear();
-
-        try {
-            ifElse();
-            skipWhitespace();
-
-            if (hasMore()) {
-                throw syntaxError("Unexpected characters");
-            }
-        } catch (IllegalArgumentException e) {
-            errors.add(new ParseError(e.getMessage(), line, column));
-        }
-
-        return List.copyOf(errors);
-    }
-
-    private IllegalArgumentException syntaxError(String message) {
-        return new IllegalArgumentException(message);
     }
 
     private void expectOrInsert(String expected, String... nextTokens) {
@@ -453,7 +350,7 @@ public class Parser {
             line = startLine;
             column = startColumn;
 
-            throw syntaxError("Expected: " + expected);
+            throw new IllegalArgumentException("Expected: " + expected);
         }
 
 
@@ -512,78 +409,17 @@ public class Parser {
             return;
         }
 
-        throw syntaxError("Expected: " + expected);
+        throw new IllegalArgumentException("Expected: " + expected);
     }
 
 
-    private boolean isElse() {
-        if (!text.startsWith("else", position)) {
-            return false;
-        }
+    private void neutralize(String message, int errorLine, int errorColumn, String q, String... boundaries) {
+        errors.add(new ParseError(message, errorLine, errorColumn, q));
 
-        int end = position + 4;
-
-        return (position == 0 || !isLetter(text.charAt(position - 1)) &&
-                !isDigit(text.charAt(position - 1))) && (end == text.length() ||
-                !isLetter(text.charAt(end)) && !isDigit(text.charAt(end)));
-    }
-
-    private void expectEqualsWithRecovery() {
-        int errorLine = line;
-        int errorColumn = column;
-
-        if (match("=")) {
-            return;
-        }
-
-        if (hasMore() &&
-                (isLetter(current()) ||
-                        isDigit(current()) ||
-                        current() == '-')) {
-
-            neutralize("Expected: =", errorLine, errorColumn, "=");
-            return;
-        }
-
-        throw syntaxError("Expected: =");
-    }
-
-
-    private boolean atComparisonBoundary() {
-        skipWhitespace();
-
-        return !hasMore()
-                || text.startsWith("&&", position)
-                || text.startsWith("||", position)
-                || current() == ')'
-                || current() == '{'
-                || isElseBranchStart();
-    }
-
-    private boolean isElseBranchStart() {
-        if (!matchesRequired("else")) {
-            return false;
-        }
-
-        int next = position + 4;
-
-        while (next < text.length()
-                && Character.isWhitespace(text.charAt(next))) {
-            next++;
-        }
-
-        return next < text.length()
-                && text.charAt(next) == '{';
-    }
-
-    private void comparisonWithRecovery() {
-        try {
-            comparison();
-        } catch (IllegalArgumentException e) {
-            neutralize(e.getMessage(), line, column, "", continuations(RecoveryContext.COMPARISON));
+        if (q.isEmpty()) {
+            recoverTo(boundaries);
         }
     }
-
 
     private void recoverTo(String... boundaries) {
         recoverTo(boundaries, null);
@@ -615,4 +451,125 @@ public class Parser {
         }
     }
 
+    private boolean atComparisonBoundary() {
+        skipWhitespace();
+
+        return !hasMore()
+                || text.startsWith("&&", position)
+                || text.startsWith("||", position)
+                || current() == ')'
+                || current() == '{'
+                || isElseBranchStart();
+    }
+
+    private boolean isElseBranchStart() {
+        if (!matchesRequired("else")) {
+            return false;
+        }
+
+        int next = position + 4;
+
+        while (next < text.length()
+                && Character.isWhitespace(text.charAt(next))) {
+            next++;
+        }
+
+        return next < text.length()
+                && text.charAt(next) == '{';
+    }
+
+
+
+
+    private boolean hasMore() {
+        return position < text.length();
+    }
+
+    private boolean match(String expected) {
+        skipWhitespace();
+
+        if (matchesRequired(expected)) {
+            for (int i = 0; i < expected.length(); i++) {
+                advance();
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+
+    private boolean matchesRequired(String expected) {
+        if (!text.startsWith(expected, position)) {
+            return false;
+        }
+
+        if (!expected.equals("if") && !expected.equals("else")) {
+            return true;
+        }
+
+        int end = position + expected.length();
+
+        return (
+                position == 0 || !isLetter(text.charAt(position - 1)) &&
+                        !isDigit(text.charAt(position - 1))) && (end == text.length()
+                || !isLetter(text.charAt(end)) &&
+                !isDigit(text.charAt(end)));
+    }
+
+    private char current() {
+        return text.charAt(position);
+    }
+
+    private void advance() {
+        char c = current();
+        position++;
+
+        if (c == '\n') {
+            line++;
+            column = 1;
+        } else if (c != '\r') {
+            column++;
+        }
+    }
+
+    private void skipWhitespace() {
+        while (hasMore()) {
+            char c = current();
+
+            if (c != ' ' && c != '\t' && c != '\n' && c != '\r') {
+                break;
+            }
+
+            advance();
+        }
+    }
+
+    private boolean isLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    private boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    public List<ParseError> analyze() {
+        position = 0;
+        line = 1;
+        column = 1;
+        errors.clear();
+
+        try {
+            ifElse();
+            skipWhitespace();
+
+            if (hasMore()) {
+                throw new IllegalArgumentException("Unexpected characters");
+            }
+        } catch (IllegalArgumentException e) {
+            errors.add(new ParseError(e.getMessage(), line, column));
+        }
+
+        return List.copyOf(errors);
+    }
 }
