@@ -99,8 +99,7 @@ public final class HelpDialog {
                         вставлять текст из буфера обмена или открывать
                         существующие текстовые файлы.</p>
             
-                        <p>Исходный текст отображается моноширинным шрифтом
-                        Noto Sans Mono. Для длинных документов предусмотрены
+                        <p>Исходный текст отображается моноширинным шрифтом. Для длинных документов предусмотрены
                         полосы прокрутки.</p>
             
                         <h3>1.4. Область результатов</h3>
@@ -205,6 +204,9 @@ public final class HelpDialog {
                         <p>Последующие символы могут быть латинскими
                         буквами или цифрами от 0 до 9.</p>
             
+                        <p>Слова <b>if</b> и <b>else</b> зарезервированы
+                        и не могут быть идентификаторами. Регистр учитывается.</p>
+
                         <p>Допустимые примеры:</p>
             
                         <pre>
@@ -212,6 +214,8 @@ public final class HelpDialog {
                         value
                         result123
                         A1
+                        if123
+                        elseValue
                         </pre>
             
                         <p>Недопустимые примеры:</p>
@@ -219,6 +223,8 @@ public final class HelpDialog {
                         <pre>
                         1value
                         _name
+                        if
+                        else
                         </pre>
             
                         <p>Пробелы внутри идентификатора не допускаются.</p>
@@ -393,6 +399,9 @@ public final class HelpDialog {
                         <p>После исправления ошибок запустите анализатор
                         повторно. Программа выполнит новую проверку
                         текущего текста редактора.</p>
+
+                        <p>При изменении текста предыдущие результаты
+                        анализа и подчёркивания автоматически сбрасываются.</p>
             
             
                         <h2>4. Меню «Файл»</h2>
@@ -557,8 +566,8 @@ public final class HelpDialog {
             
             <p>Меню <b>Текст</b> содержит семь справочных разделов,
             посвящённых разработанному языковому процессору.
-            Все материалы доступны для просмотра непосредственно
-            в приложении.</p>
+            Все материалы доступны также в справке: выберите нужный
+            раздел в списке над областью просмотра.</p>
             
             <h3>7.1. Постановка задачи</h3>
             
@@ -756,7 +765,30 @@ public final class HelpDialog {
         text.setCaretPosition(0);
 
         JScrollPane scroll = new JScrollPane(text);
-        scroll.setPreferredSize(new Dimension(740, 540));
+        scroll.setPreferredSize(new Dimension(820, 540));
+
+        JComboBox<String> sections = new JComboBox<>(new String[]{
+                "Руководство пользователя",
+                "Постановка задачи",
+                "Грамматика",
+                "Классификация грамматики",
+                "Метод анализа",
+                "Тестовый пример",
+                "Список литературы",
+                "Исходный код программы"
+        });
+
+        sections.addActionListener(e -> {
+            if (sections.getSelectedIndex() == 0) {
+                text.setCaretPosition(0);
+                scroll.setViewportView(text);
+            } else {
+                String title = (String) sections.getSelectedItem();
+                scroll.setViewportView(TextInfoDialog.createTextArea(title));
+            }
+            scroll.getVerticalScrollBar().setValue(0);
+            scroll.getHorizontalScrollBar().setValue(0);
+        });
 
         JButton closeButton = new JButton("Закрыть");
         closeButton.addActionListener(e -> dialog.dispose());
@@ -766,6 +798,7 @@ public final class HelpDialog {
         );
         buttons.add(closeButton);
 
+        dialog.add(sections, BorderLayout.NORTH);
         dialog.add(scroll, BorderLayout.CENTER);
         dialog.add(buttons, BorderLayout.SOUTH);
 
