@@ -5,7 +5,7 @@ import java.awt.*;
 
 public final class EditorDialogs {
 
-    public enum Choice { SAVE, DISCARD, CANCEL }
+    public enum Choice {SAVE, DISCARD, CANCEL}
 
     private EditorDialogs() {
     }
@@ -38,13 +38,16 @@ public final class EditorDialogs {
     public static void showAbout(JFrame owner) {
         showMessage(owner, "О программе", """
                 IfElseParser
-
-                Учебный текстовый редактор на Java Swing.
-                Создание, открытие и сохранение файлов в UTF-8,
-                редактирование текста, отмена и повтор изменений.
-
-                Разрабатывается как интерфейс языкового процессора.
-                Анализатор текста пока не реализован.
+                
+                Учебный языковой процессор для синтаксического
+                анализа условного оператора if-else языка Java.
+                
+                Метод анализа — рекурсивный спуск.
+                Нейтрализация ошибок — метод Айронса.
+                
+                Разработчик: Кузин Данил
+                НГУ, ФИТ, группа 24208
+                2026 г.
                 """, JOptionPane.INFORMATION_MESSAGE);
     }
 
