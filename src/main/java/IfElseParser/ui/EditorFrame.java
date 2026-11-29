@@ -6,6 +6,7 @@ import IfElseParser.ui.dialog.TextInfoDialog;
 
 import java.awt.event.*;
 import javax.swing.*;
+import javax.swing.event.DocumentListener;
 import javax.swing.text.Element;
 import javax.swing.undo.UndoManager;
 import java.awt.*;
@@ -65,13 +66,13 @@ public class EditorFrame extends JFrame {
         configureWindowClosing();
         configureMenusAndToolBar();
         configureErrorNavigation();
+        configureAnalysisReset();
 
         JSplitPane splitPane = createEditorSplitPane();
         add(splitPane, BorderLayout.CENTER);
 
         setExtendedState(JFrame.MAXIMIZED_BOTH);
         SwingUtilities.invokeLater(() -> splitPane.setDividerLocation(EDITOR_SPACE_SHARE));
-
     }
 
 
@@ -114,6 +115,7 @@ public class EditorFrame extends JFrame {
         add(toolBar.createScrollPane(), BorderLayout.NORTH);
     }
 
+
     private void runParser() {
         editorArea.getHighlighter().removeAllHighlights();
 
@@ -121,7 +123,9 @@ public class EditorFrame extends JFrame {
         displayedErrors = List.copyOf(errors);
 
         if (errors.isEmpty()) {
+            outputArea.setForeground(new Color(0, 140, 60));
             outputArea.setText("Синтаксических ошибок не обнаружено.");
+            outputArea.setCaretPosition(0);
             return;
         }
 
@@ -137,11 +141,12 @@ public class EditorFrame extends JFrame {
                     .append("\n");
         }
 
+        outputArea.setForeground(new Color(200, 50, 50));
         outputArea.setText(result.toString());
         outputArea.setCaretPosition(0);
+
         highlightErrors(errors);
     }
-
 
     private void configureErrorNavigation() {
         outputArea.addMouseListener(new MouseAdapter() {
@@ -236,6 +241,8 @@ public class EditorFrame extends JFrame {
         editorArea.setText(text);
         editorArea.setCaretPosition(0);
         outputArea.setText("");
+        displayedErrors = List.of();
+        editorArea.getHighlighter().removeAllHighlights();
 
         currentFile = path;
         savedText = text;
@@ -433,22 +440,10 @@ public class EditorFrame extends JFrame {
 
 
 
+
     private void highlightErrors(List<ParseError> errors) {
         Highlighter highlighter = editorArea.getHighlighter();
         highlighter.removeAllHighlights();
-
-        Highlighter.HighlightPainter underlinePainter =
-                (g, start, end, bounds, component) -> {
-                    try {
-                        Rectangle r = component.modelToView2D(start).getBounds();
-
-                        g.setColor(Color.RED);
-                        int y = r.y + r.height - 2;
-                        g.drawLine(r.x, y, r.x + 10, y);
-
-                    } catch (BadLocationException ignored) {
-                    }
-                };
 
         Element root = editorArea.getDocument().getDefaultRootElement();
         int length = editorArea.getDocument().getLength();
@@ -456,7 +451,7 @@ public class EditorFrame extends JFrame {
         for (ParseError error : errors) {
             Element line = root.getElement(error.line() - 1);
 
-            if (line == null) {
+            if (line == null || length == 0) {
                 continue;
             }
 
@@ -465,11 +460,57 @@ public class EditorFrame extends JFrame {
                     length
             );
 
+            int start = Math.min(position, length - 1);
+            int end = start + 1;
+
+            Highlighter.HighlightPainter painter =
+                    (g, p0, p1, bounds, component) -> {
+                        try {
+                            Rectangle r = component.modelToView2D(position)
+                                    .getBounds();
+
+                            g.setColor(Color.RED);
+
+                            int y = r.y + r.height - 2;
+                            g.drawLine(r.x, y, r.x + 10, y);
+
+                        } catch (BadLocationException ignored) {
+                        }
+                    };
+
             try {
-                highlighter.addHighlight(position, position, underlinePainter);
+                highlighter.addHighlight(start, end, painter);
             } catch (BadLocationException ignored) {
             }
         }
+
+        editorArea.repaint();
+    }
+
+
+    private void configureAnalysisReset() {
+        editorArea.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                clearAnalysis();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                clearAnalysis();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+            }
+        });
+    }
+
+    private void clearAnalysis() {
+        editorArea.getHighlighter().removeAllHighlights();
+        displayedErrors = List.of();
+        outputArea.setText("");
+        editorArea.repaint();
     }
 
 

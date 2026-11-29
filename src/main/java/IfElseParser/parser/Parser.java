@@ -196,6 +196,7 @@ public class Parser {
     }
 
 
+
     private void comparison() {
         value();
 
@@ -204,11 +205,27 @@ public class Parser {
         } catch (IllegalArgumentException e) {
             skipWhitespace();
 
-            if (!hasMore() || !(isLetter(current()) || isDigit(current()) || current() == '-')) {
+            if (atComparisonBoundary()) {
                 throw e;
             }
 
-            errors.add(new ParseError("Expected: comparison operator", line, column));
+            if (isLetter(current()) || isDigit(current()) || current() == '-') {
+                errors.add(new ParseError(
+                        "Expected: comparison operator", line, column
+                ));
+            } else {
+                errors.add(new ParseError(
+                        "Unexpected character: " + current(), line, column
+                ));
+
+                recoverTo(">=", "<=", "==", "!=", ">", "<", "&&", "||", ")", "{");
+
+                if (atComparisonBoundary()) {
+                    return;
+                }
+
+                compareOp();
+            }
         }
 
         if (atComparisonBoundary()) {
@@ -216,9 +233,9 @@ public class Parser {
             return;
         }
 
-
         value();
     }
+
 
     private void andExpr() {
         comparisonWithRecovery();
@@ -299,14 +316,7 @@ public class Parser {
 
         assignmentWithRecovery(false);
 
-        if (!match("}")) {
-            if (!hasMore()) {
-                neutralize("Expected: }", line, column, "}");
-            } else {
-                throw syntaxError("Expected: }");
-            }
-        }
-
+        expectOrInsert("}");
     }
 
     public List<ParseError> analyze() {
@@ -334,6 +344,7 @@ public class Parser {
     }
 
 
+
     private void expectOrInsert(String expected, String... nextTokens) {
         int errorLine = line;
         int errorColumn = column;
@@ -342,8 +353,8 @@ public class Parser {
             return;
         }
 
-        if (!hasMore() && expected.equals(";")) {
-            neutralize("Expected: ;", errorLine, errorColumn, ";");
+        if (!hasMore() && (expected.equals(";") || expected.equals("}"))) {
+            neutralize("Expected: " + expected, errorLine, errorColumn, expected);
             return;
         }
 
@@ -354,6 +365,38 @@ public class Parser {
 
             if (found) {
                 neutralize("Expected: " + expected, errorLine, errorColumn, expected);
+                return;
+            }
+        }
+
+        if (hasMore()) {
+            errors.add(new ParseError(
+                    "Unexpected character: " + current(), line, column
+            ));
+
+            String[] boundaries = new String[nextTokens.length + 1];
+            boundaries[0] = expected;
+            System.arraycopy(nextTokens, 0, boundaries, 1, nextTokens.length);
+
+            recoverTo(boundaries);
+
+            if (match(expected)) {
+                return;
+            }
+
+            for (String next : nextTokens) {
+                boolean found = next.equals("else")
+                        ? isElseBranchStart()
+                        : text.startsWith(next, position);
+
+                if (found) {
+                    neutralize("Expected: " + expected, line, column, expected);
+                    return;
+                }
+            }
+
+            if (!hasMore() && (expected.equals(";") || expected.equals("}"))) {
+                neutralize("Expected: " + expected, line, column, expected);
                 return;
             }
         }
